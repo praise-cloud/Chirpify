@@ -108,3 +108,14 @@ def test_ingest_batch_empty_failure():
     payload = {"events": []}
     response = client.post("/api/v1/events/batch", json=payload)
     assert response.status_code == 422
+
+
+def test_prometheus_metrics_endpoint():
+    """Verify /metrics returns Prometheus formatted Golden Signals."""
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert "text/plain" in response.headers.get("content-type", "")
+    content = response.text
+    assert "chirpify_http_requests_total" in content
+    assert "chirpify_http_request_duration_seconds" in content
+

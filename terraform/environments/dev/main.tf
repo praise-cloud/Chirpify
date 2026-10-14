@@ -100,3 +100,18 @@ module "ecs" {
   api_desired_count    = var.use_local_floci ? 1 : 2
   worker_desired_count = 1
 }
+
+# 9. Observability Tier: SRE Golden Signals, CloudWatch Alarms & Dashboard
+module "observability" {
+  source = "../../modules/observability"
+
+  project_name            = var.project_name
+  environment             = var.environment
+  alb_arn_suffix          = module.alb.arn_suffix
+  target_group_arn_suffix = module.alb.target_group_arn_suffix
+  sqs_queue_name          = module.sqs.main_queue_name
+  sqs_dlq_name            = module.sqs.dlq_name
+  ecs_cluster_name        = module.ecs.cluster_name
+  ecs_api_service_name    = module.ecs.api_service_name
+  ecs_worker_service_name = module.ecs.worker_service_name
+}

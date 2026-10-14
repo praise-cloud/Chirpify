@@ -27,3 +27,13 @@ output "redis_endpoint" {
   description = "Primary endpoint address for Redis"
   value       = module.elasticache.primary_endpoint_address
 }
+
+output "alerts_sns_topic_arn" {
+  description = "ARN of the SNS topic for SRE alerts"
+  value       = module.observability.alerts_topic_arn
+}
+
+output "cloudwatch_dashboard_name" {
+  description = "Name of the CloudWatch operational dashboard"
+  value       = module.observability.dashboard_name
+}

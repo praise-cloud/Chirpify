@@ -109,7 +109,7 @@ A senior engineer never forces one database to handle every access pattern. We i
 | **Process 2: Event Worker & Storage Pipeline** | **Completed** | Build asynchronous consumer, S3 batching, Postgres & Redis storage | SQS worker, DLQ logic, S3 raw sink, DB migrations |
 | **Process 3: Infrastructure as Code (Terraform)** | **Completed** | Automate AWS VPC, Subnets, ALB, ECS, RDS, Redis, SQS, S3 + Floci | Modular Terraform, remote state, security groups, Floci targets |
 | **Process 4: Automated CI/CD (GitHub Actions)** | **Completed** | Automated lint, test, security scan, container build, and deploy | Workflow YAMLs, Trivy scan, OIDC auth, ECS rolling deploy |
-| **Process 5: Observability & Alerting** | Planned | CloudWatch dashboards, custom metrics, structured logs, alarms | Structured logging, Prometheus/CloudWatch metrics, alarm rules |
+| **Process 5: Observability & Alerting** | **Completed** | CloudWatch dashboards, Prometheus Golden Signals, alarms | Prometheus /metrics, SRE 5xx/latency/DLQ alarms, CloudWatch dashboard |
 | **Process 6: Security Hardening & Zero-Trust** | Planned | WAF rules, KMS customer-managed keys, Secrets Manager | WAF config, KMS policies, private VPC endpoints |
 | **Process 7: Load & Chaos Testing** | Planned | 10x traffic spike simulation, auto-scaling verification, DB failover | k6 load scripts, auto-scaling verification report |
 
@@ -449,9 +449,79 @@ A junior engineer generates long-lived AWS IAM Access Keys (`AKIA...` and secret
 * **Our Choice:** Rolling Deployment (`50%` to `200%`).
 * **Is there a better way?**
   * *Rolling Updates:* Simple, built-in, fast, but if a bug only manifests after 5 minutes of real user traffic, 100% of users eventually see the bug before rollback.
-  * *Blue/Green Deployments (AWS CodeDeploy):* Spins up an entirely separate environment (Green). Traffic flips 100% instantly. If tests fail, it rolls back in 5 seconds. Cost: requires 2x compute during deploys.
-  * *Canary Deployments:* Shifts 5% of traffic to the new version for 10 minutes, monitoring error rates (`5xx`) and latency. If error rates remain normal, it gradually shifts 100%.
   * *Recommendation:* For mission-critical analytics with strict SLAs, Canary deployments with automated rollback on CloudWatch 5xx alarm triggers represent the gold standard (implemented in Process 5).
+
+---
+
+## 9. Process 5: Production Observability, Metrics & Alerting (Completed)
+
+### 9.1 Objectives & Deliverables
+The goal of Process 5 is to establish enterprise-grade observability and proactive site reliability engineering (SRE) alerting across the Chirpify platform. This implements the **Three Pillars of Observability** (Metrics, Logs, Traces) and instruments Google's **Four Golden Signals** (Latency, Traffic, Errors, Saturation).
+
+**Deliverables Created:**
+* `src/api/metrics.py`: Production Prometheus telemetry collectors (`HTTP_REQUESTS_TOTAL`, `HTTP_REQUEST_DURATION_SECONDS`, `EVENTS_INGESTED_TOTAL`, `ACTIVE_REQUESTS`) and exposition handler.
+* `src/api/main.py`: ASGI middleware recording Prometheus latency histograms, HTTP status codes, and the `/metrics` endpoint.
+* `terraform/modules/observability/`: CloudWatch operational alarms (ALB 5xx error spikes, P99 latency threshold, SQS worker starvation backlog, DLQ poison pill detection, ECS CPU saturation), SNS alerting channel, and a unified CloudWatch multi-widget dashboard.
+* Updated `terraform/environments/dev/`: Integrated the observability module into root environment provisioning.
+* `tests/test_api.py`: Automated test verifying the `/metrics` endpoint returns Prometheus exposition telemetry.
+
+---
+
+### 9.2 Deep System Design Walkthrough: The 4 Golden Signals & Alerting
+
+#### 1. Instrumenting SRE Golden Signals (`src/api/metrics.py`)
+According to the Google Site Reliability Engineering (SRE) Handbook, monitoring system health requires tracking four essential signals:
+
+| Golden Signal | Metric Name | Metric Type | Labels / Buckets | Why It Matters |
+|---|---|---|---|---|
+| **Traffic** | `chirpify_http_requests_total` | Counter | `method`, `endpoint`, `status_code` | Measures demand on the ingestion API (Requests/sec). |
+| **Latency** | `chirpify_http_request_duration_seconds` | Histogram | `endpoint`, buckets: 5ms to 5s | Measures how long requests take. Exposes P50, P95, and P99 response distributions. |
+| **Errors** | `chirpify_http_requests_total` (filtered by 5xx) | Counter | `status_code="500"` | Measures explicit failure rate. Alerts before customers report bugs. |
+| **Saturation** | `chirpify_active_requests` | Gauge | None | Measures in-flight concurrency. Spikes indicate thread pool or async loop starvation. |
+
+* **Prometheus Bucketing Strategy:**
+  * Ingest APIs must be fast (< 20ms). Standard Prometheus histograms use 100ms as their lowest bucket, which hides latency degradation.
+  * We configured granular lower buckets: `[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0]`. This allows SREs to clearly detect when ingestion latency slips from 8ms to 35ms during traffic surges.
+
+#### 2. SRE Incident Alerting Matrix (`modules/observability`)
+A junior engineer sets alarms on server CPU alone. A senior engineer alerts on **symptoms affecting customer SLAs**:
+
+```
+[Alarm: ALB 5xx Spikes]          ──► Trigger: >= 5 errors in 1 min   ──► [SNS Topic] ──► [SRE Pager]
+[Alarm: P99 Latency > 500ms]     ──► Trigger: 2 consecutive min      ──► [SNS Topic] ──► [SRE Slack]
+[Alarm: SQS Backlog > 500 msgs]  ──► Trigger: Worker falling behind  ──► [Auto-Scale Workers]
+[Alarm: DLQ Messages > 0]        ──► Trigger: Immediate (> 0 msgs)   ──► [P1 Bug Alert]
+```
+
+1. **Dead Letter Queue (DLQ) Poison-Pill Alarm:**
+   * *Threshold:* `ApproximateNumberOfMessagesVisible > 0`.
+   * *Why:* A single message in the DLQ means a customer event failed processing 3 consecutive times and was quarantined. Immediate notification allows engineers to inspect the payload using `DeadLetterQueueManager` before data is lost.
+2. **SQS Backlog / Worker Starvation Alarm:**
+   * *Threshold:* `ApproximateNumberOfMessagesVisible > 500` for 3 periods.
+   * *Why:* Signals that incoming event volume exceeds the current consumption rate of the worker containers. This serves as the trigger to auto-scale worker task count horizontally.
+3. **P99 Target Response Time Alarm:**
+   * *Threshold:* `p99 > 500ms` for 2 consecutive minutes.
+   * *Why:* Prevents slow database calls or event loop blocking from silently eroding customer API SLAs.
+
+#### 3. Single-Pane-of-Glass Operational Dashboard
+* Combines API ingestion request rate, HTTP 5xx error spikes, P50/P95/P99 latency percentiles, SQS queue depth, DLQ message count, and ECS CPU/RAM utilization into a single unified CloudWatch console.
+
+---
+
+### 9.3 Deep Architecture Critique: "Is There a Better Way?"
+
+#### 1. CloudWatch vs. Prometheus + Grafana vs. Datadog
+* **Our Choice:** CloudWatch for cloud infrastructure alarms + Prometheus exposition on API containers.
+* **Is there a better way?**
+  * *CloudWatch:* Native to AWS, zero agents to manage, tight integration with AWS autoscaling and SNS. However, custom metrics can become expensive ($0.30 per metric/month) at massive scale (> 10,000 custom metrics).
+  * *Prometheus + Grafana:* Open-source, superior multi-dimensional querying (`PromQL`), zero per-metric cloud cost, and industry-standard dashboards.
+  * *Datadog / Dynatrace:* Full APM with automatic distributed tracing, but high SaaS cost ($15–$30/host/month).
+  * *Staff Design:* Our application exports standard Prometheus `/metrics`. This gives us the best of both worlds: CloudWatch monitors AWS infrastructure, while Prometheus / Grafana can scrape container application metrics without changing any application code.
+
+#### 2. Symptom-Based vs. Cause-Based Alerting (Eliminating Alert Fatigue)
+* **The Failure Mode (Alert Fatigue):** Alerting on high CPU (e.g. "CPU > 75%") causes false alarms when batch jobs or garbage collection run normally, training engineers to ignore alerts.
+* **The SRE Principle:** Alert on **symptoms** (e.g. HTTP 5xx error rate spikes or latency degradation), and use **causes** (CPU/RAM metrics) strictly for debugging during incident diagnosis.
+
 
 
 

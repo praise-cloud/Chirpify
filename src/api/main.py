@@ -14,6 +14,13 @@ from src.api.models import (
     HealthResponse
 )
 from src.api.queue import QueueProducer, get_queue_producer
+from src.api.metrics import (
+    metrics_endpoint,
+    HTTP_REQUESTS_TOTAL,
+    HTTP_REQUEST_DURATION_SECONDS,
+    EVENTS_INGESTED_TOTAL,
+    ACTIVE_REQUESTS,
+)
 
 # Configure structured logging
 logging.basicConfig(
@@ -57,19 +64,33 @@ app.add_middleware(
 async def add_observability_headers(request: Request, call_next):
     """
     Middleware injecting correlation IDs (X-Request-ID) and processing latency (X-Process-Time).
-    Critical for distributed tracing and SRE monitoring.
+    Also records Prometheus Golden Signals (Requests, Latencies, Concurrency).
     """
     request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
     start_time = time.time()
+    ACTIVE_REQUESTS.inc()
 
     # Pass request_id through request state
     request.state.request_id = request_id
 
-    response: Response = await call_next(request)
+    try:
+        response: Response = await call_next(request)
+    finally:
+        ACTIVE_REQUESTS.dec()
 
     process_time = time.time() - start_time
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Process-Time"] = f"{process_time:.4f}s"
+
+    # Record Prometheus metrics
+    HTTP_REQUESTS_TOTAL.labels(
+        method=request.method,
+        endpoint=request.url.path,
+        status_code=str(response.status_code),
+    ).inc()
+    HTTP_REQUEST_DURATION_SECONDS.labels(
+        endpoint=request.url.path
+    ).observe(process_time)
 
     logger.info(
         f'{{"method": "{request.method}", "path": "{request.url.path}", '
@@ -77,6 +98,17 @@ async def add_observability_headers(request: Request, call_next):
         f'"request_id": "{request_id}"}}'
     )
     return response
+
+
+@app.get(
+    "/metrics",
+    tags=["Observability"],
+    summary="Prometheus Metrics Endpoint",
+    description="Exposes application telemetry for Prometheus / OpenTelemetry scraping."
+)
+async def get_metrics():
+    """Scrape endpoint exposing Prometheus formatted metrics."""
+    return metrics_endpoint()
 
 
 # Dependency injection for queue producer
@@ -151,6 +183,7 @@ async def ingest_event(
     """
     try:
         producer.send_event(event)
+        EVENTS_INGESTED_TOTAL.labels(tenant_id=event.tenant_id, event_type=event.event_type).inc()
         return IngestResponse(
             status="accepted",
             events_queued=1,
@@ -182,6 +215,8 @@ async def ingest_event_batch(
     """
     try:
         count = producer.send_batch(batch.events)
+        for evt in batch.events:
+            EVENTS_INGESTED_TOTAL.labels(tenant_id=evt.tenant_id, event_type=evt.event_type).inc()
         return IngestResponse(
             status="accepted",
             events_queued=count,
