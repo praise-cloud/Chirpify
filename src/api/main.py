@@ -61,6 +61,27 @@ app.add_middleware(
 
 
 @app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    """
+    Middleware injecting Zero-Trust enterprise security headers:
+    - X-Content-Type-Options: nosniff (prevent MIME-sniffing)
+    - X-Frame-Options: DENY (clickjacking protection)
+    - X-XSS-Protection: 1; mode=block (legacy browser XSS filter)
+    - Strict-Transport-Security: HSTS enforcement (enforce HTTPS)
+    - Content-Security-Policy: default-src 'self'
+    - Referrer-Policy: strict-origin-when-cross-origin
+    """
+    response: Response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
+    response.headers["Content-Security-Policy"] = "default-src 'self'"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
+
+@app.middleware("http")
 async def add_observability_headers(request: Request, call_next):
     """
     Middleware injecting correlation IDs (X-Request-ID) and processing latency (X-Process-Time).

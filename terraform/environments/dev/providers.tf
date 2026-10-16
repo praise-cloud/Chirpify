@@ -37,11 +37,15 @@ provider "aws" {
       elasticache = var.floci_endpoint
       ec2         = var.floci_endpoint
       iam         = var.floci_endpoint
-      ecs         = var.floci_endpoint
-      elbv2       = var.floci_endpoint
-      cloudwatch  = var.floci_endpoint
+      ecs            = var.floci_endpoint
+      elbv2          = var.floci_endpoint
+      cloudwatch     = var.floci_endpoint
+      kms            = var.floci_endpoint
+      wafv2          = var.floci_endpoint
+      secretsmanager = var.floci_endpoint
     }
   }
+
 
   default_tags {
     tags = {

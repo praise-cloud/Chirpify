@@ -119,3 +119,16 @@ def test_prometheus_metrics_endpoint():
     assert "chirpify_http_requests_total" in content
     assert "chirpify_http_request_duration_seconds" in content
 
+
+def test_security_headers_present():
+    """Verify Zero-Trust security headers are injected into all HTTP responses."""
+    response = client.get("/healthz")
+    assert response.status_code == 200
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["X-XSS-Protection"] == "1; mode=block"
+    assert "Strict-Transport-Security" in response.headers
+    assert response.headers["Content-Security-Policy"] == "default-src 'self'"
+    assert response.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+
+

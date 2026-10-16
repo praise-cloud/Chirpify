@@ -1,11 +1,13 @@
-.PHONY: help install dev test docker-build up down logs lint clean
+.PHONY: help install dev test chaos-test load-test docker-build up down logs lint floci-start floci-stop tf-init tf-validate tf-plan clean
 
 help:
 	@echo "Chirpify Analytics Platform — Developer Commands"
 	@echo "------------------------------------------------"
 	@echo "  make install       Install local Python dependencies"
 	@echo "  make dev           Run FastAPI ingestion service locally"
-	@echo "  make test          Run pytest test suite"
+	@echo "  make test          Run pytest unit and integration test suite"
+	@echo "  make chaos-test    Run automated chaos resilience test suite"
+	@echo "  make load-test     Run 10x traffic spike load simulation"
 	@echo "  make docker-build  Build production multi-stage Docker image"
 	@echo "  make up            Start local microservices stack (Docker Compose)"
 	@echo "  make down          Stop local stack and remove volumes"
@@ -26,6 +28,12 @@ dev:
 
 test:
 	python -m pytest tests/ -v
+
+chaos-test:
+	python -m pytest tests/test_chaos.py -v
+
+load-test:
+	python load_testing/simulate_spike.py
 
 docker-build:
 	docker build -f docker/Dockerfile.api -t chirpify-api:latest .

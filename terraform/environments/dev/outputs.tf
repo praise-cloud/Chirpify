@@ -37,3 +37,19 @@ output "cloudwatch_dashboard_name" {
   description = "Name of the CloudWatch operational dashboard"
   value       = module.observability.dashboard_name
 }
+
+output "kms_key_arn" {
+  description = "ARN of the KMS Customer Managed Key"
+  value       = module.kms.key_arn
+}
+
+output "waf_web_acl_arn" {
+  description = "ARN of the WAF Web ACL protecting the ALB"
+  value       = module.waf.web_acl_arn
+}
+
+output "secrets_manager_secret_arn" {
+  description = "ARN of the Secrets Manager database credentials"
+  value       = module.secrets.secret_arn
+}
+

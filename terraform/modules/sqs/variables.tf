@@ -23,3 +23,10 @@ variable "max_receive_count" {
   type        = number
   default     = 3
 }
+
+variable "kms_key_id" {
+  description = "Optional KMS Key ID or ARN for server-side encryption with Customer Managed Key"
+  type        = string
+  default     = null
+}
+

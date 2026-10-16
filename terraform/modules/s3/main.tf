@@ -36,17 +36,48 @@ resource "aws_s3_bucket_versioning" "versioning" {
 }
 
 # ------------------------------------------------------------------------------
-# S3 Server-Side Encryption
+# S3 Server-Side Encryption (KMS Customer Managed Key or AES256)
 # ------------------------------------------------------------------------------
 resource "aws_s3_bucket_server_side_encryption_configuration" "encryption" {
   bucket = aws_s3_bucket.raw_events.id
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
+      sse_algorithm     = var.kms_key_arn != null ? "aws:kms" : "AES256"
+      kms_master_key_id = var.kms_key_arn
     }
+    bucket_key_enabled = var.kms_key_arn != null ? true : false
   }
 }
+
+# ------------------------------------------------------------------------------
+# S3 Bucket Policy: Enforce TLS 1.2+ in Transit (Zero-Trust Security)
+# ------------------------------------------------------------------------------
+resource "aws_s3_bucket_policy" "enforce_tls" {
+  bucket = aws_s3_bucket.raw_events.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "EnforceTLSRequestsOnly"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          aws_s3_bucket.raw_events.arn,
+          "${aws_s3_bucket.raw_events.arn}/*"
+        ]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      }
+    ]
+  })
+}
+
 
 # ------------------------------------------------------------------------------
 # S3 Lifecycle Rules: Transition to Glacier Cold Storage & Auto-Expiration

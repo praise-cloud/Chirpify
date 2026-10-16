@@ -46,3 +46,10 @@ variable "allocated_storage" {
   type    = number
   default = 20
 }
+
+variable "kms_key_arn" {
+  description = "Optional KMS Customer Managed Key ARN for RDS storage encryption"
+  type        = string
+  default     = null
+}
+

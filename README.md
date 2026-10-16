@@ -274,3 +274,29 @@ Estimated monthly costs for Chirpify processing 10M events/month:
 | **Cost Optimization** | Serverless-first approach, right-sizing, lifecycle policies |
 | **Monitoring/ Observability** | CloudWatch dashboards, logs, metrics, alarms |
 | **Networking** | Public/private subnet design, NAT gateways, VPC endpoints, route tables |
+
+---
+
+## Developer Quickstart & Verification
+
+Complete architectural documentation, design decisions, and deep technical blueprints are located in [docs/DEVOPS_MASTER_GUIDE.md](file:///C:/Users/georg/Documents/work/Projects/DevOps_projects/01-chirpify-analytics-platform/docs/DEVOPS_MASTER_GUIDE.md).
+
+### Quick Commands
+
+```bash
+# 1. Run full automated test suite (API, Worker, Chaos Resilience)
+make test
+
+# 2. Execute 10x traffic spike load simulation
+make load-test
+
+# 3. Run chaos engineering failure injection tests
+make chaos-test
+
+# 4. Validate Terraform infrastructure (all 12 modules)
+make tf-validate
+
+# 5. Lint codebase with Ruff
+make lint
+```
+

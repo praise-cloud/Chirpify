@@ -8,6 +8,12 @@ output "arn" {
   value       = aws_lb.main.arn
 }
 
+output "alb_arn" {
+  description = "The ARN of the Application Load Balancer"
+  value       = aws_lb.main.arn
+}
+
+
 output "arn_suffix" {
   description = "The ARN suffix of the Application Load Balancer"
   value       = aws_lb.main.arn_suffix

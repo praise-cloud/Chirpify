@@ -17,3 +17,10 @@ variable "expiration_days" {
   type        = number
   default     = 365
 }
+
+variable "kms_key_arn" {
+  description = "Optional KMS Key ARN for server-side encryption with Customer Managed Key"
+  type        = string
+  default     = null
+}
+

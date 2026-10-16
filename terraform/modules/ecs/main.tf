@@ -81,35 +81,59 @@ resource "aws_iam_role" "ecs_task_role" {
   })
 }
 
-# Least privilege IAM policy for SQS and S3
+# Least privilege IAM policy for SQS, S3, KMS, and Secrets Manager
 resource "aws_iam_policy" "task_permissions" {
   name        = "${var.project_name}-${var.environment}-task-policy"
-  description = "Allows ECS tasks to interact strictly with project SQS queue and S3 data lake"
+  description = "Allows ECS tasks to interact strictly with project SQS queue, S3 data lake, KMS, and Secrets"
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Sid    = "SQSPermissions"
-        Effect = "Allow"
-        Action = [
-          "sqs:SendMessage",
-          "sqs:ReceiveMessage",
-          "sqs:DeleteMessage",
-          "sqs:GetQueueAttributes"
-        ]
-        Resource = var.sqs_queue_arn
-      },
-      {
-        Sid    = "S3DataLakePermissions"
-        Effect = "Allow"
-        Action = [
-          "s3:PutObject",
-          "s3:GetObject"
-        ]
-        Resource = "${var.s3_bucket_arn}/*"
-      }
-    ]
+    Statement = concat(
+      [
+        {
+          Sid    = "SQSPermissions"
+          Effect = "Allow"
+          Action = [
+            "sqs:SendMessage",
+            "sqs:ReceiveMessage",
+            "sqs:DeleteMessage",
+            "sqs:GetQueueAttributes"
+          ]
+          Resource = var.sqs_queue_arn
+        },
+        {
+          Sid    = "S3DataLakePermissions"
+          Effect = "Allow"
+          Action = [
+            "s3:PutObject",
+            "s3:GetObject"
+          ]
+          Resource = "${var.s3_bucket_arn}/*"
+        }
+      ],
+      var.secret_arn != null ? [
+        {
+          Sid    = "SecretsManagerAccess"
+          Effect = "Allow"
+          Action = [
+            "secretsmanager:GetSecretValue",
+            "secretsmanager:DescribeSecret"
+          ]
+          Resource = var.secret_arn
+        }
+      ] : [],
+      var.kms_key_arn != null ? [
+        {
+          Sid    = "KMSDecryptionAccess"
+          Effect = "Allow"
+          Action = [
+            "kms:Decrypt",
+            "kms:GenerateDataKey*"
+          ]
+          Resource = var.kms_key_arn
+        }
+      ] : []
+    )
   })
 }
 
@@ -117,6 +141,12 @@ resource "aws_iam_role_policy_attachment" "task_permissions_attach" {
   role       = aws_iam_role.ecs_task_role.name
   policy_arn = aws_iam_policy.task_permissions.arn
 }
+
+resource "aws_iam_role_policy_attachment" "execution_permissions_attach" {
+  role       = aws_iam_role.ecs_execution_role.name
+  policy_arn = aws_iam_policy.task_permissions.arn
+}
+
 
 # ------------------------------------------------------------------------------
 # Fargate Task Definition: Ingestion API Service
@@ -250,3 +280,79 @@ resource "aws_ecs_service" "worker" {
     assign_public_ip = false
   }
 }
+
+# ------------------------------------------------------------------------------
+# Auto-Scaling: ECS Ingestion API Service (Horizontal Scaling for 10x Spikes)
+# ------------------------------------------------------------------------------
+resource "aws_appautoscaling_target" "api" {
+  max_capacity       = var.max_api_capacity
+  min_capacity       = var.min_api_capacity
+  resource_id        = "service/${aws_ecs_cluster.main.name}/${aws_ecs_service.api.name}"
+  scalable_dimension = "ecs:service:DesiredCount"
+  service_namespace  = "ecs"
+}
+
+# Auto-Scale API on CPU Utilization (> 70%)
+resource "aws_appautoscaling_policy" "api_cpu" {
+  name               = "${var.project_name}-${var.environment}-api-cpu-scaling"
+  policy_type        = "TargetTrackingScaling"
+  resource_id        = aws_appautoscaling_target.api.resource_id
+  scalable_dimension = aws_appautoscaling_target.api.scalable_dimension
+  service_namespace  = aws_appautoscaling_target.api.service_namespace
+
+  target_tracking_scaling_policy_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+    target_value       = 70.0
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 60
+  }
+}
+
+# Auto-Scale API on Memory Utilization (> 75%)
+resource "aws_appautoscaling_policy" "api_memory" {
+  name               = "${var.project_name}-${var.environment}-api-mem-scaling"
+  policy_type        = "TargetTrackingScaling"
+  resource_id        = aws_appautoscaling_target.api.resource_id
+  scalable_dimension = aws_appautoscaling_target.api.scalable_dimension
+  service_namespace  = aws_appautoscaling_target.api.service_namespace
+
+  target_tracking_scaling_policy_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageMemoryUtilization"
+    }
+    target_value       = 75.0
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 60
+  }
+}
+
+# ------------------------------------------------------------------------------
+# Auto-Scaling: ECS Worker Service (Target Tracking for Event Draining)
+# ------------------------------------------------------------------------------
+resource "aws_appautoscaling_target" "worker" {
+  max_capacity       = var.max_worker_capacity
+  min_capacity       = var.min_worker_capacity
+  resource_id        = "service/${aws_ecs_cluster.main.name}/${aws_ecs_service.worker.name}"
+  scalable_dimension = "ecs:service:DesiredCount"
+  service_namespace  = "ecs"
+}
+
+resource "aws_appautoscaling_policy" "worker_cpu" {
+  name               = "${var.project_name}-${var.environment}-worker-cpu-scaling"
+  policy_type        = "TargetTrackingScaling"
+  resource_id        = aws_appautoscaling_target.worker.resource_id
+  scalable_dimension = aws_appautoscaling_target.worker.scalable_dimension
+  service_namespace  = aws_appautoscaling_target.worker.service_namespace
+
+  target_tracking_scaling_policy_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+    target_value       = 70.0
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 60
+  }
+}
+

@@ -47,8 +47,10 @@ resource "aws_db_instance" "postgres" {
   max_allocated_storage = 100 # Storage autoscaling up to 100GB
   storage_type          = "gp3"
   storage_encrypted     = true
+  kms_key_id            = var.kms_key_arn
   multi_az              = var.multi_az
   publicly_accessible   = false
+
 
   db_name  = var.db_name
   username = var.db_username

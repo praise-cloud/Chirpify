@@ -2,13 +2,22 @@
 # Chirpify Analytics Platform — Development Environment Root Configuration
 # ==============================================================================
 
-# 1. Networking Tier: Multi-AZ VPC with Public & Private Subnets
+# 0. Encryption Tier: KMS Customer Managed Key (Zero-Trust Envelope Encryption)
+module "kms" {
+  source = "../../modules/kms"
+
+  project_name = var.project_name
+  environment  = var.environment
+}
+
+# 1. Networking Tier: Multi-AZ VPC with Public & Private Subnets and VPC Endpoints
 module "vpc" {
   source = "../../modules/vpc"
 
-  project_name       = var.project_name
-  environment        = var.environment
-  enable_nat_gateway = var.use_local_floci ? false : true # Floci emulates endpoints locally; real AWS uses NAT GW
+  project_name         = var.project_name
+  environment          = var.environment
+  enable_nat_gateway   = var.use_local_floci ? false : true # Floci emulates endpoints locally; real AWS uses NAT GW
+  enable_vpc_endpoints = true
 }
 
 # 2. Security Tier: Principle of Least Privilege Security Groups
@@ -21,23 +30,25 @@ module "security_groups" {
   app_port     = 8000
 }
 
-# 3. Buffer Tier: SQS Ingestion Queue with Dead Letter Queue (DLQ)
+# 3. Buffer Tier: SQS Ingestion Queue with Dead Letter Queue (DLQ) & CMK Encryption
 module "sqs" {
   source = "../../modules/sqs"
 
   project_name = var.project_name
   environment  = var.environment
+  kms_key_id   = module.kms.key_arn
 }
 
-# 4. Storage Tier: S3 Raw Event Data Lake with Lifecycle Tiering
+# 4. Storage Tier: S3 Raw Event Data Lake with Lifecycle Tiering & KMS CMK
 module "s3" {
   source = "../../modules/s3"
 
   project_name = var.project_name
   environment  = var.environment
+  kms_key_arn  = module.kms.key_arn
 }
 
-# 5. Database Tier: RDS PostgreSQL Multi-AZ
+# 5. Database Tier: RDS PostgreSQL Multi-AZ with KMS Encryption
 module "rds" {
   source = "../../modules/rds"
 
@@ -46,6 +57,7 @@ module "rds" {
   private_subnet_ids    = module.vpc.private_subnet_ids
   rds_security_group_id = module.security_groups.rds_security_group_id
   db_password           = var.db_password
+  kms_key_arn           = module.kms.key_arn
   multi_az              = var.use_local_floci ? false : true
 }
 
@@ -60,7 +72,22 @@ module "elasticache" {
   num_cache_clusters      = var.use_local_floci ? 1 : 2
 }
 
-# 7. Ingress Tier: Application Load Balancer
+# 7. Secrets Management Tier: AWS Secrets Manager (Encrypted with KMS CMK)
+module "secrets" {
+  source = "../../modules/secrets"
+
+  project_name = var.project_name
+  environment  = var.environment
+  kms_key_arn  = module.kms.key_arn
+
+  secret_values = {
+    database_password = var.db_password
+    database_user     = "chirpify_user"
+    database_name     = "chirpify_analytics"
+  }
+}
+
+# 8. Ingress Tier: Application Load Balancer
 module "alb" {
   source = "../../modules/alb"
 
@@ -73,7 +100,16 @@ module "alb" {
   health_check_path     = "/healthz"
 }
 
-# 8. Compute Tier: ECS Fargate Serverless Containers (API & Worker)
+# 9. Ingress Security Tier: AWS WAF v2 Web ACL attached to ALB
+module "waf" {
+  source = "../../modules/waf"
+
+  project_name = var.project_name
+  environment  = var.environment
+  alb_arn      = module.alb.arn
+}
+
+# 10. Compute Tier: ECS Fargate Serverless Containers (API & Worker with Auto-Scaling)
 module "ecs" {
   source = "../../modules/ecs"
 
@@ -97,11 +133,18 @@ module "ecs" {
   redis_host = module.elasticache.primary_endpoint_address
   redis_port = module.elasticache.port
 
+  kms_key_arn = module.kms.key_arn
+  secret_arn  = module.secrets.secret_arn
+
   api_desired_count    = var.use_local_floci ? 1 : 2
   worker_desired_count = 1
+  min_api_capacity     = 2
+  max_api_capacity     = 10
+  min_worker_capacity  = 1
+  max_worker_capacity  = 8
 }
 
-# 9. Observability Tier: SRE Golden Signals, CloudWatch Alarms & Dashboard
+# 11. Observability Tier: SRE Golden Signals, CloudWatch Alarms & Dashboard
 module "observability" {
   source = "../../modules/observability"
 
